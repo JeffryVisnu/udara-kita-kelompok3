@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Udara Kita — Dashboard Kualitas Udara Kota Besar Indonesia</title>
+  <meta name="description" content="Dashboard interaktif kualitas udara (PM2.5, PM10, US AQI) per jam di 8 kota besar Indonesia. Data Open-Meteo (model CAMS), 7 hari terakhir + prakiraan 2 hari.">
+  <meta name="theme-color" content="#0f1117">
+
+  <!-- Open Graph: judul & deskripsi saat link dibagikan ke WhatsApp/LINE/media sosial -->
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Udara Kita — Kualitas Udara 8 Kota Besar Indonesia">
+  <meta property="og:description" content="Pantau PM2.5 dan US AQI per jam, bandingkan antar kota, dan temukan jam terbaik untuk beraktivitas di luar ruangan.">
+  <meta property="og:locale" content="id_ID">
+
+  <!-- Favicon SVG inline (data URI): tidak perlu file gambar terpisah.
+       Lingkaran biru langit + tiga garis "angin" melambangkan udara. -->
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230f1117'/%3E%3Cpath d='M12 24h28a7 7 0 1 0-7-7M12 34h38a7 7 0 1 1-7 7M12 44h20' fill='none' stroke='%2338bdf8' stroke-width='5' stroke-linecap='round'/%3E%3C/svg%3E">
+
+  <!-- Font Inter: preconnect dulu supaya font tidak menunda tampilan teks -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+  <link rel="stylesheet" href="style.css">
+</head>
+<!-- is-loading: tampilkan skeleton shimmer sampai data pertama selesai digambar -->
+<body class="is-loading">
+
+  <!-- ===================== HEADER ===================== -->
+  <header class="header">
+    <div class="container header__inner">
+      <div>
+        <h1 class="header__title">Udara Kita</h1>
+        <p class="header__desc">
+          Seberapa bersih udara yang kita hirup? Pantauan PM2.5 dan indeks kualitas udara (US AQI)
+          per jam di 8 kota besar Indonesia — 7 hari terakhir dan ramalan 2 hari ke depan.
+        </p>
+      </div>
+      <!-- Badge status diisi oleh app.js: "Memuat…" → "Data Live" / "Data Snapshot" -->
+      <span id="statusBadge" class="badge badge--loading" role="status" aria-live="polite">Memuat data…</span>
+    </div>
+  </header>
+
+  <main class="container">
+
+    <!-- ===================== KONTROL ===================== -->
+    <!-- Kontrol nonaktif selama data dimuat, diaktifkan oleh app.js -->
+    <section class="controls" aria-label="Pengaturan tampilan">
+      <label class="control">
+        <span class="control__label">Pilih Kota</span>
+        <select id="citySelect" disabled>
+          <option>Memuat…</option>
+        </select>
+      </label>
+
+      <div class="control">
+        <span class="control__label" id="rangeLabel">Rentang waktu historis</span>
+        <!-- aria-pressed memberi tahu pembaca layar tombol mana yang aktif -->
+        <div class="segmented" role="group" aria-labelledby="rangeLabel">
+          <button type="button" class="segmented__btn" data-range="24" aria-pressed="false" disabled>24 Jam</button>
+          <button type="button" class="segmented__btn" data-range="72" aria-pressed="false" disabled>3 Hari</button>
+          <button type="button" class="segmented__btn" data-range="168" aria-pressed="true" disabled>7 Hari</button>
+        </div>
+      </div>
+
+      <div class="control control--end">
+        <span class="control__label" aria-hidden="true">&nbsp;</span>
+        <button type="button" id="reloadBtn" class="btn" disabled>↻ Muat Ulang Data</button>
+      </div>
+      <p id="reloadMsg" class="controls__msg" role="status" aria-live="polite"></p>
+    </section>
+
+    <!-- ===================== KPI ===================== -->
+    <section class="kpi-grid" aria-label="Ringkasan angka utama">
+      <!-- Nama kota (.js-city) dan semua angka diisi oleh app.js -->
+      <!-- --i = urutan kemunculan kartu (dipakai CSS untuk efek muncul bertahap) -->
+      <article class="card kpi" style="--i:0">
+        <p class="kpi__label">AQI Saat Ini · <span class="js-city">–</span></p>
+        <p class="kpi__value" id="kpiNow">–</p>
+        <p class="kpi__note" id="kpiNowNote">US AQI</p>
+      </article>
+      <article class="card kpi" style="--i:1">
+        <p class="kpi__label">Rata-rata PM2.5 <span class="js-range">7 Hari</span> · <span class="js-city">–</span></p>
+        <p class="kpi__value" id="kpiPm25">–</p>
+        <p class="kpi__note" id="kpiPm25Note">µg/m³ · batas WHO 15</p>
+      </article>
+      <article class="card kpi" style="--i:2">
+        <p class="kpi__label">Kota Paling Bersih · <span class="js-range">7 Hari</span></p>
+        <p class="kpi__value" id="kpiClean">–</p>
+        <p class="kpi__note" id="kpiCleanNote">rata-rata US AQI 7 hari</p>
+      </article>
+      <article class="card kpi" style="--i:3">
+        <p class="kpi__label">Kota Paling Berpolusi · <span class="js-range">7 Hari</span></p>
+        <p class="kpi__value" id="kpiWorst">–</p>
+        <p class="kpi__note" id="kpiWorstNote">rata-rata US AQI 7 hari</p>
+      </article>
+    </section>
+
+    <!-- ===================== CHART ===================== -->
+    <!-- Setiap slot: judul, subjudul (pertanyaan), canvas, dan insight otomatis -->
+    <section class="chart-grid" aria-label="Grafik">
+      <!-- Chart 1 – Line -->
+      <article class="card chart-card chart-card--wide" style="--i:4">
+        <h2 class="chart-card__title">Tren PM2.5 &amp; PM10 Per Jam · <span class="js-city">–</span></h2>
+        <p class="chart-card__q">Kapan udara melewati batas aman WHO, dan bagaimana prakiraan 2 hari ke depan?</p>
+        <p class="chart-card__hint">Klik legend untuk menyembunyikan seri</p>
+        <div class="chart-box"><canvas id="chartTrend" aria-label="Grafik garis PM2.5 dan PM10 per jam" role="img"></canvas></div>
+        <p class="chart-card__insight" id="insightTrend">Insight akan muncul setelah data dimuat.</p>
+      </article>
+
+      <!-- Chart 2 – Bar horizontal -->
+      <article class="card chart-card" style="--i:5">
+        <h2 class="chart-card__title">Peringkat Kualitas Udara Antar Kota</h2>
+        <p class="chart-card__q">Kota mana yang udaranya paling buruk dan paling bersih selama <span class="js-range-text">7 hari terakhir</span>?</p>
+        <div class="chart-box chart-box--tall"><canvas id="chartRank" aria-label="Grafik batang rata-rata US AQI per kota" role="img"></canvas></div>
+        <p class="chart-card__insight" id="insightRank">Insight akan muncul setelah data dimuat.</p>
+      </article>
+
+      <!-- Chart 3 – Doughnut -->
+      <article class="card chart-card" style="--i:6">
+        <h2 class="chart-card__title">Komposisi Kategori AQI · <span class="js-city">–</span></h2>
+        <p class="chart-card__q">Berapa lama warga menghirup udara di tiap kategori kualitas selama <span class="js-range-text">7 hari terakhir</span>?</p>
+        <p class="chart-card__hint">Klik legend untuk menyembunyikan kategori</p>
+        <div class="chart-box"><canvas id="chartCategory" aria-label="Grafik donat persentase jam per kategori AQI" role="img"></canvas></div>
+        <p class="chart-card__insight" id="insightCategory">Insight akan muncul setelah data dimuat.</p>
+      </article>
+
+      <!-- Chart 4 – Scatter -->
+      <article class="card chart-card" style="--i:7">
+        <h2 class="chart-card__title">Kecepatan Angin vs PM2.5 · <span class="js-city">–</span></h2>
+        <p class="chart-card__q">Apakah angin yang lebih kencang membuat udara lebih bersih?</p>
+        <div class="chart-box"><canvas id="chartWind" aria-label="Grafik sebar PM2.5 terhadap kecepatan angin" role="img"></canvas></div>
+        <p class="chart-card__insight" id="insightWind">Insight akan muncul setelah data dimuat.</p>
+      </article>
+
+      <!-- Chart 5 – Bar vertikal -->
+      <article class="card chart-card" style="--i:8">
+        <h2 class="chart-card__title">Pola PM2.5 Sepanjang Hari · <span class="js-city">–</span></h2>
+        <p class="chart-card__q">Jam berapa paling aman untuk beraktivitas di luar ruangan?</p>
+        <div class="chart-box"><canvas id="chartDaily" aria-label="Grafik batang rata-rata PM2.5 per jam dalam sehari" role="img"></canvas></div>
+        <p class="chart-card__insight" id="insightDaily">Insight akan muncul setelah data dimuat.</p>
+      </article>
+    </section>
+
+    <!-- ===================== TENTANG DATA ===================== -->
+    <section class="about" id="tentang-data" aria-labelledby="aboutTitle">
+      <h2 class="section-title" id="aboutTitle">Tentang Data</h2>
+      <div class="about-grid">
+
+        <article class="card about-card" style="--i:9">
+          <h3 class="about-card__title">Sumber Data</h3>
+          <ul class="source-list">
+            <li>
+              <strong>Open-Meteo Air Quality API</strong><br>
+              <a href="https://air-quality-api.open-meteo.com/v1/air-quality" target="_blank" rel="noopener">https://air-quality-api.open-meteo.com/v1/air-quality</a><br>
+              <span class="muted">PM2.5, PM10, US AQI, NO₂, O₃, CO per jam</span>
+            </li>
+            <li>
+              <strong>Open-Meteo Weather Forecast API</strong><br>
+              <a href="https://api.open-meteo.com/v1/forecast" target="_blank" rel="noopener">https://api.open-meteo.com/v1/forecast</a><br>
+              <span class="muted">Suhu, kelembapan, kecepatan angin per jam</span>
+            </li>
+            <li>
+              <strong>CAMS — Copernicus Atmosphere Monitoring Service</strong><br>
+              <a href="https://atmosphere.copernicus.eu/" target="_blank" rel="noopener">https://atmosphere.copernicus.eu/</a><br>
+              <span class="muted">Model asal data kualitas udara Open-Meteo</span>
+            </li>
+          </ul>
+          <p class="about-card__note">
+            Lisensi: <a href="https://creativecommons.org/licenses/by/4.0/deed.id" target="_blank" rel="noopener">CC BY 4.0</a>
+            · Dokumentasi: <a href="https://open-meteo.com/en/docs/air-quality-api" target="_blank" rel="noopener">open-meteo.com/en/docs</a>
+          </p>
+        </article>
+
+        <article class="card about-card" style="--i:10">
+          <h3 class="about-card__title">Catatan Penting</h3>
+          <ul class="note-list">
+            <li><strong>Data hasil model, bukan stasiun ukur.</strong> Nilai kualitas udara dihitung oleh model CAMS
+              untuk titik koordinat pusat kota, sehingga bisa berbeda dengan alat ukur setempat (mis. stasiun KLHK).</li>
+            <li><strong>Waktu data:</strong> <span id="dataInfo">memuat…</span></li>
+            <li><strong>Cakupan:</strong> 8 kota × 216 jam (7 hari terakhir + prakiraan 2 hari) dalam waktu lokal kota (WIB/WITA).</li>
+            <li><strong>Batas WHO PM2.5 = 15 µg/m³</strong> adalah pedoman rata-rata 24 jam (WHO 2021); pada grafik per jam
+              garis ini dipakai sebagai acuan pembanding.</li>
+          </ul>
+        </article>
+
+        <article class="card about-card" style="--i:11">
+          <h3 class="about-card__title">Kategori US AQI</h3>
+          <!-- Warna mengambil variabel CSS yang sama dengan chart, jadi legenda ini selalu cocok -->
+          <ul class="aqi-legend">
+            <li><span class="aqi-legend__swatch" style="background:var(--aqi-good)"></span><span class="aqi-legend__range">0–50</span><span><strong>Baik</strong> — udara memuaskan, risiko kecil.</span></li>
+            <li><span class="aqi-legend__swatch" style="background:var(--aqi-moderate)"></span><span class="aqi-legend__range">51–100</span><span><strong>Sedang</strong> — dapat diterima; orang yang sangat sensitif bisa terdampak.</span></li>
+            <li><span class="aqi-legend__swatch" style="background:var(--aqi-usg)"></span><span class="aqi-legend__range">101–150</span><span><strong>Tidak Sehat bagi Kelompok Sensitif</strong> — anak, lansia, penderita asma/jantung kurangi aktivitas berat di luar.</span></li>
+            <li><span class="aqi-legend__swatch" style="background:var(--aqi-unhealthy)"></span><span class="aqi-legend__range">151–200</span><span><strong>Tidak Sehat</strong> — semua orang mulai merasakan dampak kesehatan.</span></li>
+            <li><span class="aqi-legend__swatch" style="background:var(--aqi-very)"></span><span class="aqi-legend__range">201–300</span><span><strong>Sangat Tidak Sehat</strong> — peringatan kesehatan, dampak lebih serius.</span></li>
+            <li><span class="aqi-legend__swatch aqi-legend__swatch--outline" style="background:var(--aqi-hazard)"></span><span class="aqi-legend__range">&gt; 300</span><span><strong>Berbahaya</strong> — kondisi darurat kesehatan.</span></li>
+          </ul>
+        </article>
+
+      </div>
+    </section>
+  </main>
+
+  <!-- ===================== FOOTER ===================== -->
+  <footer class="footer">
+    <div class="container footer__inner">
+      <div>
+        <p class="footer__title">Kelompok 3 – CAK4XBB3 Visualisasi Data, Telkom University</p>
+        <ul class="footer__members">
+          <li>[Nama Anggota 1 (NIM)]</li>
+          <li>[Nama Anggota 2 (NIM)]</li>
+          <li>[Nama Anggota 3 (NIM)]</li>
+          <li>[Nama Anggota 4 (NIM)]</li>
+          <li>[Nama Anggota 5 (NIM)]</li>
+        </ul>
+      </div>
+      <p class="footer__source">
+        Data: <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a> (model CAMS),
+        lisensi <a href="https://creativecommons.org/licenses/by/4.0/deed.id" target="_blank" rel="noopener">CC BY 4.0</a>.
+        Dibuat dengan HTML, CSS, JavaScript &amp; Chart.js.
+      </p>
+    </div>
+  </footer>
+
+  <!-- Urutan penting: Chart.js → snapshot (SNAPSHOT) → logika app.
+       data.js dimuat sebelum app.js agar fallback selalu tersedia. -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js"></script>
+  <script src="data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
