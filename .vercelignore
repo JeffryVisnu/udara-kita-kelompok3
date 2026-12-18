@@ -1,0 +1,6 @@
+# File yang TIDAK perlu ikut di-deploy ke Vercel (hanya untuk pengembangan).
+# Website cukup: index.html, style.css, app.js, data.js.
+scripts/
+CLAUDE.md
+README.md
+.github/
