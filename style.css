@@ -371,4 +371,6 @@ a { color: var(--accent); }
   .chart-box, .chart-card--wide .chart-box { height: 260px; }
   /* 8 batang kota + legend butuh ruang lebih supaya nama kota tidak berdesakan */
   .chart-box--tall { height: 330px; }
+  /* Nama anggota panjang: di HP tampil satu nama per baris agar tidak terpotong acak */
+  .footer__members { flex-direction: column; gap: 2px; }
 }
