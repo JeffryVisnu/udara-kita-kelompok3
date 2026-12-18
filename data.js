@@ -2,7 +2,7 @@
 // Sumber: Open-Meteo Air Quality API & Weather Forecast API (CC BY 4.0).
 // Data kualitas udara berasal dari model CAMS (Copernicus), bukan stasiun ukur.
 const SNAPSHOT = {
-  "generatedAt": "2026-12-18T08:24:21.742Z",
+  "generatedAt": "2026-12-18T08:27:03.022Z",
   "cities": [
     {"name":"Jakarta","lat":-6.2088,"lon":106.8456,"timezone":"Asia/Jakarta","rows":[
       {"time":"2026-12-11T00:00","pm2_5":107.1,"pm10":107.1,"us_aqi":137,"no2":97.1,"o3":0,"co":5187,"temp":26.5,"humidity":89,"wind":3.9},
