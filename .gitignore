@@ -1,0 +1,16 @@
+# Folder deploy Vercel CLI
+.vercel/
+
+# Dependensi (website tidak memakai npm, ini hanya jaga-jaga)
+node_modules/
+
+# Rahasia / konfigurasi lokal
+.env
+.env.*
+.claude/settings.local.json
+
+# File sistem operasi & editor
+.DS_Store
+Thumbs.db
+.vscode/
+*.log
