@@ -4,7 +4,7 @@
 
 Proyek Akhir CAK4XBB3 Visualisasi Data · Kelompok 3 · Telkom University
 
-- **Demo:** _[URL Vercel]_
+- **Demo:** https://udara-kita-kelompok3.vercel.app
 - **Data:** Open-Meteo Air Quality API & Weather Forecast API (model CAMS), lisensi CC BY 4.0
 
 ## Anggota
