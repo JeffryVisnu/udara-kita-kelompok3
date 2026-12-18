@@ -1,0 +1,67 @@
+# =============================================================
+# Perbarui snapshot data (data.js) secara otomatis setiap hari.
+#
+# Kenapa perlu: dashboard memakai data.js sebagai cadangan kalau API
+# Open-Meteo gagal diakses. Workflow ini menjaga cadangan itu tetap
+# baru (maksimal 1 hari), dan setiap commit-nya otomatis memicu
+# deploy ulang di Vercel.
+# =============================================================
+name: Perbarui snapshot data
+
+on:
+  # Jadwal harian. Cron GitHub memakai zona UTC:
+  # 22.17 UTC = 05.17 WIB. Menit "17" (bukan 00) dipilih karena
+  # pada jam bulat antrean GitHub Actions sangat padat dan bisa telat.
+  schedule:
+    - cron: "17 22 * * *"
+  # Tombol "Run workflow" di tab Actions, untuk dijalankan manual
+  # (mis. sesaat sebelum presentasi).
+  workflow_dispatch:
+
+# Izin minimum yang dibutuhkan: menulis isi repo (untuk commit & push data.js).
+permissions:
+  contents: write
+
+# Kalau jadwal dan jalankan-manual kebetulan bersamaan, jalankan bergantian
+# supaya tidak ada dua push yang saling bertabrakan.
+concurrency:
+  group: update-snapshot
+  cancel-in-progress: false
+
+jobs:
+  update-snapshot:
+    runs-on: ubuntu-latest
+    # Batas aman: script normalnya selesai dalam hitungan detik
+    timeout-minutes: 10
+
+    steps:
+      - name: Ambil kode repo
+        uses: actions/checkout@v4
+
+      - name: Siapkan Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      # Script memvalidasi data (8 kota, masing-masing ≥ 100 baris berisi data)
+      # SEBELUM menulis data.js. Kalau API error atau data tidak lengkap, script
+      # keluar dengan kode ≠ 0 → langkah ini gagal → langkah commit di bawah
+      # tidak dijalankan → data.js lama tetap aman.
+      - name: Ambil data terbaru dari Open-Meteo
+        run: node scripts/fetch-snapshot.mjs
+
+      - name: Commit & push jika data.js berubah
+        run: |
+          # Identitas resmi bot GitHub Actions sebagai author commit
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add data.js
+          # Kalau tidak ada perubahan, selesai tanpa membuat commit kosong
+          if git diff --staged --quiet; then
+            echo "data.js tidak berubah, tidak ada yang di-commit."
+            exit 0
+          fi
+
+          git commit -m "chore: update snapshot data [otomatis]"
+          git push

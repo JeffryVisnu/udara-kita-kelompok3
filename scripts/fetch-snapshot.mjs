@@ -80,10 +80,34 @@ async function fetchCity(city) {
   return { ...city, timezone: aq.timezone, rows: mergeHourly(aq, wx) };
 }
 
+// Minimal baris per kota agar snapshot dianggap layak. Normalnya 216 (9 hari × 24 jam);
+// 100 memberi ruang kalau API sedikit berubah, tapi tetap menolak respons yang kosong/terpotong.
+const MIN_ROWS = 100;
+
+// Validasi SEBELUM data.js ditulis. Kalau ada yang tidak beres, lempar error →
+// script keluar dengan kode 1 → GitHub Action gagal dan data.js lama TIDAK tertimpa.
+function validateSnapshot(cities) {
+  const errors = [];
+  const names = cities.map((c) => c.name);
+  CITIES.forEach((c) => {
+    if (!names.includes(c.name)) errors.push(`kota ${c.name} tidak ada`);
+  });
+  cities.forEach((c) => {
+    if (c.rows.length < MIN_ROWS) errors.push(`${c.name}: hanya ${c.rows.length} baris (minimal ${MIN_ROWS})`);
+    // Baris ada tapi isinya null semua juga dianggap rusak
+    const valid = c.rows.filter((r) => r.pm2_5 !== null && r.us_aqi !== null).length;
+    if (valid < MIN_ROWS) errors.push(`${c.name}: hanya ${valid} baris berisi PM2.5 & AQI (minimal ${MIN_ROWS})`);
+  });
+  if (errors.length) throw new Error('Validasi snapshot gagal:\n  - ' + errors.join('\n  - '));
+}
+
 async function main() {
   console.log('Mengambil data Open-Meteo untuk 8 kota...');
   const cities = await Promise.all(CITIES.map(fetchCity));
   cities.forEach((c) => console.log(`  ${c.name.padEnd(11)} ${c.rows.length} baris (${c.timezone})`));
+
+  validateSnapshot(cities);
+  console.log('Validasi lolos: 8 kota, masing-masing ≥ ' + MIN_ROWS + ' baris berisi data.');
 
   const snapshot = { generatedAt: new Date().toISOString(), cities };
 
