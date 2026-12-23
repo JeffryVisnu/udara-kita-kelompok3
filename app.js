@@ -26,7 +26,7 @@ const API = {
   wx: 'https://api.open-meteo.com/v1/forecast',
   aqVars: 'pm2_5,pm10,us_aqi,nitrogen_dioxide,ozone,carbon_monoxide',
   wxVars: 'temperature_2m,relative_humidity_2m,wind_speed_10m',
-  // 7 hari lalu + 2 hari ramalan = 216 jam. timezone=auto → jam lokal kota (WIB/WITA).
+  // 7 hari lalu + 2 hari prakiraan = 216 jam. timezone=auto → jam lokal kota (WIB/WITA).
   common: 'past_days=7&forecast_days=2&timezone=auto',
 };
 
@@ -43,6 +43,9 @@ const RANGES = {
   72:  { label: '3 Hari', teks: '3 hari terakhir' },
   168: { label: '7 Hari', teks: '7 hari terakhir' },
 };
+
+// Rentang tetap 7 hari (168 jam) untuk chart pola jam, apa pun filter yang dipilih.
+const RANGE_7D = 168;
 
 const STORAGE_KEY = 'udaraKita.kota';
 
@@ -379,6 +382,28 @@ function linearRegression(points) {
   return { a: my - b * mx, b, r: sxy / Math.sqrt(sxx * syy), n };
 }
 
+// Persentase dengan metode largest remainder (metode Hamilton), supaya totalnya SELALU 100.
+// Masalahnya: kalau tiap persen dibulatkan sendiri-sendiri, totalnya bisa 99% atau 101%
+// (mis. 33,5 + 33,5 + 33,0 → 34 + 34 + 33 = 101). Caranya:
+//   1. Hitung persen mentah, ambil bagian bulat ke bawahnya (floor).
+//   2. Sisa yang kurang dari 100 dibagikan +1 satu per satu ke item
+//      dengan sisa pecahan TERBESAR.
+// decimals: jumlah angka di belakang koma (0 → 65%, 1 → 64,9%).
+function percentLargestRemainder(counts, decimals = 0) {
+  const total = counts.reduce((a, b) => a + b, 0);
+  if (!total) return counts.map(() => 0);
+  const scale = 10 ** decimals;            // bekerja dalam satuan 0,1% kalau decimals = 1
+  const target = 100 * scale;
+  const raw = counts.map((n) => (n / total) * target);
+  const result = raw.map(Math.floor);
+  let sisa = target - result.reduce((a, b) => a + b, 0);
+  raw
+    .map((v, i) => ({ i, pecahan: v - result[i] }))
+    .sort((a, b) => b.pecahan - a.pecahan)
+    .forEach(({ i }) => { if (sisa > 0) { result[i] += 1; sisa -= 1; } });
+  return result.map((v) => v / scale);
+}
+
 function describeCorrelation(r) {
   const a = Math.abs(r);
   if (a < 0.2) return 'sangat lemah';
@@ -405,14 +430,19 @@ function nowKeyFor(tz, date) {
   }
 }
 
-// Bagi data kota menjadi: N jam terakhir sesuai rentang (past) dan jam sesudah sekarang (forecast).
+// Bagi data kota menjadi:
+//   past     : N jam terakhir sesuai filter rentang (24 jam / 3 hari / 7 hari)
+//   past7    : 168 jam terakhir, SELALU 7 hari (dipakai chart pola jam, lihat updateChartHarian)
+//   forecast : jam-jam sesudah sekarang (prakiraan)
 // Perbandingan string aman karena formatnya seragam dan berurutan (ISO).
 function splitWindow(city, hours) {
   const key = nowKeyFor(city.timezone || 'Asia/Jakarta', state.updatedAt);
   let nowIndex = -1;
   city.rows.forEach((r, i) => { if (r.time <= key) nowIndex = i; });
+  const history = city.rows.slice(0, nowIndex + 1);
   return {
-    past: city.rows.slice(0, nowIndex + 1).slice(-hours),
+    past: history.slice(-hours),
+    past7: history.slice(-RANGE_7D),
     forecast: city.rows.slice(nowIndex + 1),
   };
 }
@@ -888,7 +918,7 @@ function updateChartTren(d) {
   c.options.plugins.forecastZone = { startIndex: nowIndex, pastLabel: range.teks };
   c.options.plugins.highlightLabels.items = peak < 0 ? [] : [{
     datasetIndex: 0, index: peak, marker: true, color: COLORS.accent,
-    text: `Tertinggi ${fmt(pm25[peak])} µg/m³ · ${labelShort(times[peak])}`,
+    text: `Tertinggi ${fmt(pm25[peak])} µg/m³ · ${labelShort(times[peak])} ${tz}`,
   }];
   c.update();
 
@@ -900,7 +930,7 @@ function updateChartTren(d) {
   let html = '';
   if (peak >= 0) {
     html += `PM2.5 di <strong>${selected.name}</strong> memuncak <strong>${fmt(pm25[peak])} µg/m³</strong> pada ` +
-      `<strong>${labelLong(times[peak])}</strong>${peak > nowIndex ? ' (prakiraan)' : ''}, ` +
+      `<strong>${labelLong(times[peak])} ${tz}</strong>${peak > nowIndex ? ' (prakiraan)' : ''}, ` +
       `setara <strong>${fmt(pm25[peak] / WHO_PM25)}× batas WHO</strong>. `;
   }
   if (validPast.length) {
@@ -1039,7 +1069,9 @@ function buatChartKategori() {
         },
         tooltip: {
           callbacks: {
-            label: (item) => ` ${item.label}: ${item.parsed} jam (${fmt((item.parsed / V.cat.total) * 100)}%)`,
+            // Persen diambil dari hasil largest remainder (bukan dihitung ulang di sini)
+            // supaya angka di tooltip selalu berjumlah 100% dan sama dengan insight.
+            label: (item) => ` ${item.label}: ${item.parsed} jam (${fmt(V.cat.pct1[item.dataIndex])}%)`,
           },
         },
         centerText: { label: 'jam diamati' },
@@ -1054,7 +1086,10 @@ function updateChartKategori(d) {
   const aqiValues = selected.win.past.map((r) => r.us_aqi).filter((v) => v !== null);
   const total = aqiValues.length;
   const counts = AQI_CATEGORIES.map((cat) => aqiValues.filter((v) => getAqiCategory(v) === cat).length);
-  V.cat = { total };
+  // Dua versi persen: 1 desimal untuk tooltip, bulat untuk insight. Keduanya total = 100.
+  const pct1 = percentLargestRemainder(counts, 1);
+  const pct0 = percentLargestRemainder(counts, 0);
+  V.cat = { total, pct1 };
 
   const c = charts.category;
   c.data.datasets[0].data = counts;
@@ -1062,14 +1097,18 @@ function updateChartKategori(d) {
 
   if (!total) return setInsight('insightCategory', 'Data AQI tidak tersedia.');
   const domIdx = argMax(counts);
-  const usgPlus = aqiValues.filter((v) => Math.round(v) > 100).length;
-  const unhealthyPlus = aqiValues.filter((v) => Math.round(v) > 150).length;
+  // Indeks kategori: 0 Baik, 1 Sedang, 2 TSBKS, 3 Tidak Sehat, 4 Sangat Tidak Sehat, 5 Berbahaya.
+  // Jumlah jam & persen "AQI > 100" = jumlah kategori indeks 2–5, diambil dari pct0
+  // supaya konsisten dengan persen per kategori (tidak dibulatkan ulang).
+  const sumFrom = (arr, start) => arr.slice(start).reduce((a, b) => a + b, 0);
+  const usgPlus = sumFrom(counts, 2);
+  const unhealthyPlus = sumFrom(counts, 3);
   let html = `Dari ${total} jam (${range.teks}), udara <strong>${selected.name}</strong> paling sering berkategori ` +
-    `<strong>${AQI_CATEGORIES[domIdx].label}</strong> (${counts[domIdx]} jam, ${fmt((counts[domIdx] / total) * 100, 0)}%). `;
+    `<strong>${AQI_CATEGORIES[domIdx].label}</strong> (${counts[domIdx]} jam, ${fmt(pct0[domIdx], 0)}%). `;
   html += usgPlus === 0
     ? 'Tidak ada satu jam pun yang masuk kategori tidak sehat (AQI > 100).'
     : `Udara masuk kategori tidak sehat bagi kelompok sensitif atau lebih buruk (AQI > 100) selama ` +
-      `<strong>${usgPlus} jam (${fmt((usgPlus / total) * 100, 0)}%)</strong>` +
+      `<strong>${usgPlus} jam (${fmt(sumFrom(pct0, 2), 0)}%)</strong>` +
       (unhealthyPlus ? `, termasuk <strong>${unhealthyPlus} jam</strong> "Tidak Sehat" untuk semua orang (AQI > 150).` : '.');
   setInsight('insightCategory', html);
 }
@@ -1213,10 +1252,13 @@ function buatChartHarian() {
 }
 
 function updateChartHarian(d) {
-  const { selected, range, tz } = d;
+  const { selected, tz } = d;
   // Kelompokkan jam-jam historis ke dalam 24 "ember" jam (00–23), lalu rata-ratakan.
+  // Sengaja SELALU memakai 7 hari (past7), tidak ikut filter rentang: dengan filter 24 jam
+  // tiap ember hanya berisi 1 nilai, jadi "rata-rata" dan "jam terbaik" tidak bermakna
+  // (hanya kebetulan satu hari). 7 hari memberi 7 sampel per jam.
   const buckets = Array.from({ length: 24 }, () => []);
-  selected.win.past.forEach((r) => buckets[parseTime(r.time).hour].push(r.pm2_5));
+  selected.win.past7.forEach((r) => buckets[parseTime(r.time).hour].push(r.pm2_5));
   const avgs = buckets.map(mean);
   const best = argMin(avgs);
   const worst = argMax(avgs);
@@ -1229,21 +1271,26 @@ function updateChartHarian(d) {
   c.options.scales.x.title.text = `Jam dalam sehari (${tz})`;
   c.options.plugins.highlightLabels.items = best < 0 ? [] : [
     { datasetIndex: 0, index: best, color: COLORS.accent,
-      text: ['Jam terbaik olahraga outdoor', `${pad2(best)}:00 · ${fmt(avgs[best])} µg/m³`] },
+      text: ['Jam terbaik olahraga outdoor', `${pad2(best)}:00 ${tz} · ${fmt(avgs[best])} µg/m³`] },
     { datasetIndex: 0, index: worst, color: COLORS.who,
-      text: [`Tertinggi · ${pad2(worst)}:00`, `${fmt(avgs[worst])} µg/m³`] },
+      text: [`Tertinggi · ${pad2(worst)}:00 ${tz}`, `${fmt(avgs[worst])} µg/m³`] },
   ];
   c.update();
 
   if (best < 0) return setInsight('insightDaily', 'Data PM2.5 tidak tersedia.');
   const safeHours = avgs.filter((v) => v !== null && v <= WHO_PM25).length;
+  const jamBest = `${pad2(best)}:00 ${tz}`;
+  // Normalnya tiap jam punya 7 sampel; kalau ada data kosong jumlahnya bisa berbeda (mis. "6–7")
+  const nMin = Math.min(...V.daily.counts), nMax = Math.max(...V.daily.counts);
+  const sampel = nMin === nMax ? `${nMax}` : `${nMin}–${nMax}`;
   setInsight('insightDaily',
-    `Berdasarkan ${range.teks}, rata-rata PM2.5 di <strong>${selected.name}</strong> paling rendah pukul ` +
-    `<strong>${pad2(best)}:00 ${tz}</strong> (${fmt(avgs[best])} µg/m³) dan paling tinggi pukul ` +
-    `<strong>${pad2(worst)}:00</strong> (${fmt(avgs[worst])} µg/m³), selisih <strong>${fmt(avgs[worst] / avgs[best])}×</strong>. ` +
+    `Dari pola 7 hari terakhir (${sampel} sampel per jam), ` +
+    `rata-rata PM2.5 di <strong>${selected.name}</strong> paling rendah pukul <strong>${jamBest}</strong> ` +
+    `(${fmt(avgs[best])} µg/m³) dan paling tinggi pukul <strong>${pad2(worst)}:00 ${tz}</strong> ` +
+    `(${fmt(avgs[worst])} µg/m³), selisih <strong>${fmt(avgs[worst] / avgs[best])}×</strong>. ` +
     (safeHours === 0
-      ? `Tidak ada jam yang rata-ratanya di bawah batas WHO, jadi pukul ${pad2(best)}:00 adalah pilihan paling aman untuk olahraga di luar.`
-      : `${safeHours} dari 24 jam rata-ratanya di bawah batas WHO; pukul ${pad2(best)}:00 paling aman untuk olahraga di luar.`));
+      ? `Tidak ada jam yang rata-ratanya di bawah batas WHO, jadi pukul ${jamBest} adalah pilihan paling aman untuk olahraga di luar.`
+      : `${safeHours} dari 24 jam rata-ratanya di bawah batas WHO; pukul ${jamBest} paling aman untuk olahraga di luar.`));
 }
 
 // =============================================================

@@ -227,6 +227,8 @@ a { color: var(--accent); }
   color: var(--muted);
 }
 .chart-card__hint::before { content: 'ⓘ '; }
+/* Catatan bahwa chart tidak ikut filter rentang; tidak pecah di tengah kalimat */
+.chart-card__fixed { font-size: 0.8rem; white-space: nowrap; }
 /* Tinggi tetap pada pembungkus: Chart.js responsive butuh parent berukuran jelas */
 .chart-box { position: relative; height: 300px; }
 .chart-card--wide .chart-box { height: 340px; }
